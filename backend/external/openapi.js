@@ -337,7 +337,14 @@ export function buildOpenApiSpec({ baseURL = '', serverUrl = '' } = {}) {
         '**External integrations (n8n, zapier, scripts):** ' +
         'use `POST /autopost/bots/{bot_id}/posts` to publish text posts to Telegram channels ' +
         'with inline buttons inherited from channel settings. Set `publish_now=true` for ' +
-        'immediate send, or omit to enqueue per channel schedule.\n\n' +
+        'immediate send, or omit to enqueue per channel schedule. Link previews are off by ' +
+        'default (tickers/digests do not need them) — pass `link_preview=true` to show the ' +
+        'Telegram og-card built from the last URL in the caption; markdown hyperlinks ' +
+        '`[text](url)` are supported. To keep exactly one rolling post per channel (daily ' +
+        'digest, review), find your previous post via `GET /autopost/bots/{bot_id}/posts` ' +
+        '(match on your `agent_note` tag) and delete it with the idempotent ' +
+        '`DELETE /autopost/bots/{bot_id}/messages/{chat_id}/{message_id}` before posting ' +
+        'the new one.\n\n' +
         '**Checklists (interactive to-do lists):** `POST /autopost/bots/{bot_id}/checklists` ' +
         'publishes a checklist with one inline button per item — family members tap items right ' +
         'in Telegram, the state lives in the DB. Typical agent loop: create in the evening with ' +
