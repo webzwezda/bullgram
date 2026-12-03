@@ -145,9 +145,12 @@ export async function sendItemToChannel(telegramClient, targetChatId, item, opti
 
     let messageId;
     if (!fileId) {
+        // link_preview (autopost_items.link_preview, флаг из post_create) разрешает
+        // webpage-preview (og-карточку ссылки). По умолчанию выключен: тикерам/сводкам
+        // превью источника не нужно, исторически sender хардкодил disable: true.
         const msg = await safeSend(
             (opts) => telegramClient.sendMessage(targetChatId, item.caption, opts),
-            { reply_markup: replyMarkup, disable_web_page_preview: true },
+            { reply_markup: replyMarkup, disable_web_page_preview: !item.link_preview },
             hasCaption ? parseMode : null
         );
         messageId = msg.message_id;

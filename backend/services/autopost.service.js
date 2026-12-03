@@ -174,7 +174,7 @@ export class AutopostService {
         return data || [];
     }
 
-    async addPostItem({ botId, targetChannelId, targetChannelIds, fileIds, caption, status = 'queued', isSuggestion = false, mediaType, checklistId = null, suggestedByTgId = null, agentNote = null }) {
+    async addPostItem({ botId, targetChannelId, targetChannelIds, fileIds, caption, status = 'queued', isSuggestion = false, mediaType, checklistId = null, suggestedByTgId = null, agentNote = null, linkPreview = false }) {
         // Resolve target channels: array takes precedence over scalar; both can be passed.
         // Multi-target fan-out: one logical post → N item rows grouped by post_batch_id.
         const scalar = targetChannelId != null ? [String(targetChannelId)] : [];
@@ -219,7 +219,10 @@ export class AutopostService {
             suggested_by_tg_id: suggestedByTgId ? String(suggestedByTgId) : null,
             // Приватная заметка агента (не рендерится в Telegram) — одна на весь
             // batch: все target-каналы шарят один контекст поста.
-            agent_note: agentNote || null
+            agent_note: agentNote || null,
+            // Webpage-preview текстового поста (sender шлёт disable_web_page_preview:
+            // !link_preview). Дефолт false — поведение тикеров/сводок не меняется.
+            link_preview: linkPreview || false
         }));
 
         const { data, error } = await this.supabase

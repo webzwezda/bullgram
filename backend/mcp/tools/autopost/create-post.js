@@ -31,7 +31,8 @@ export async function createPostHandler({ supabase, req, args }) {
     caption,
     publish_now = false,
     scheduled_at = null,
-    agent_note = null
+    agent_note = null,
+    link_preview = false
   } = args || {};
 
   // --- Validation: at least one target required ---
@@ -82,6 +83,11 @@ export async function createPostHandler({ supabase, req, args }) {
     }
     agentNoteValue = trimmed === '' ? null : trimmed;
   }
+
+  // Webpage-preview (og-карточка ссылки) у текстового поста: по умолчанию выключен
+  // (тикерам/сводкам превью источника не нужно). Ссылка для превью — последняя
+  // URL-сущность в caption; markdown-гиперссылки [text](url) тоже считаются.
+  const linkPreviewValue = link_preview === true;
 
   // --- Load bot, verify ownership ---
   const { data: bot, error: botErr } = await supabase
@@ -152,7 +158,8 @@ export async function createPostHandler({ supabase, req, args }) {
       caption: captionStr,
       status: 'queued',
       mediaType: 'text',
-      agentNote: agentNoteValue
+      agentNote: agentNoteValue,
+      linkPreview: linkPreviewValue
     });
 
     // Per-channel publish: каждый item публикуется со своим channel object
@@ -219,7 +226,8 @@ export async function createPostHandler({ supabase, req, args }) {
     caption: captionStr,
     status,
     mediaType: 'text',
-    agentNote: agentNoteValue
+    agentNote: agentNoteValue,
+    linkPreview: linkPreviewValue
   });
 
   if (scheduledAtValue) {
@@ -274,7 +282,7 @@ registerOperation('bullgram_autopost_post_create', {
   requiresIntegrationToken: true,
   rateLimitClass: 'write',
   title: 'Create autopost',
-  description: 'Create a text post in one or more autopost channels. Inline buttons, suggest-button, and seed reaction are inherited from channel settings (cannot be overridden per-post). ВАЖНО: это обычный текст БЕЗ кнопок-чекбоксов — если пользователю нужны пункты, которые он отмечает тапом (список дел, привычки, напоминание-чеклист), используй bullgram_autopost_checklist_create, а не этот инструмент: текст «отметьте кнопками ниже» без кнопок ломает ожидание. Pass target_channel_ids (array) for multi-target fan-out, or target_channel_id (string) for single-target back-compat. Set publish_now=true to publish synchronously (returns items[].posted_message_ids). Omit or set publish_now=false to enqueue — scheduler will place items per channel posts_per_day/posting_times. Optional scheduled_at (ISO 8601, UTC) pins a specific slot across all channels. Response is always 200 with items[].status showing posted|queued|scheduled|failed per channel. agent_note — заметка для себя, не показывается в Telegram: контекст поста, отсылки к вики. Читается через posts_list.',
+  description: 'Create a text post in one or more autopost channels. Inline buttons, suggest-button, and seed reaction are inherited from channel settings (cannot be overridden per-post). ВАЖНО: это обычный текст БЕЗ кнопок-чекбоксов — если пользователю нужны пункты, которые он отмечает тапом (список дел, привычки, напоминание-чеклист), используй bullgram_autopost_checklist_create, а не этот инструмент: текст «отметьте кнопками ниже» без кнопок ломает ожидание. Pass target_channel_ids (array) for multi-target fan-out, or target_channel_id (string) for single-target back-compat. Set publish_now=true to publish synchronously (returns items[].posted_message_ids). Omit or set publish_now=false to enqueue — scheduler will place items per channel posts_per_day/posting_times. Optional scheduled_at (ISO 8601, UTC) pins a specific slot across all channels. Response is always 200 with items[].status showing posted|queued|scheduled|failed per channel. agent_note — заметка для себя, не показывается в Telegram: контекст поста, отсылки к вики. Читается через posts_list. link_preview=true включает webpage-preview (og-карточку с картинкой) у текстового поста — по умолчанию выключен (тикерам превью не нужно).',
   inputSchema: {
     type: 'object',
     additionalProperties: false,
@@ -314,6 +322,11 @@ registerOperation('bullgram_autopost_post_create', {
         type: 'string',
         maxLength: 2000,
         description: 'Private note to self, never rendered in Telegram: post context, wiki references. Shared by all rows of the batch. Read it back via posts_list.'
+      },
+      link_preview: {
+        type: 'boolean',
+        default: false,
+        description: 'true = enable Telegram webpage preview (og-card with image) for this text post. Default false: tickers/digests post without link preview. The preview is built from the last URL in caption.'
       }
     }
   },
