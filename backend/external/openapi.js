@@ -340,7 +340,9 @@ export function buildOpenApiSpec({ baseURL = '', serverUrl = '' } = {}) {
         'immediate send, or omit to enqueue per channel schedule. Link previews are off by ' +
         'default (tickers/digests do not need them) — pass `link_preview=true` to show the ' +
         'Telegram og-card built from the last URL in the caption; markdown hyperlinks ' +
-        '`[text](url)` are supported. To keep exactly one rolling post per channel (daily ' +
+        '`[text](url)` are supported. Attach a relevant image with `photo_url` (public https ' +
+        'URL, Telegram fetches it itself): the post becomes a photo post and the media caption ' +
+        'limit of 1024 characters applies. To keep exactly one rolling post per channel (daily ' +
         'digest, review), find your previous post via `GET /autopost/bots/{bot_id}/posts` ' +
         '(match on your `agent_note` tag) and delete it with the idempotent ' +
         '`DELETE /autopost/bots/{bot_id}/messages/{chat_id}/{message_id}` before posting ' +

@@ -32,7 +32,8 @@ export async function createPostHandler({ supabase, req, args }) {
     publish_now = false,
     scheduled_at = null,
     agent_note = null,
-    link_preview = false
+    link_preview = false,
+    photo_url = null
   } = args || {};
 
   // --- Validation: at least one target required ---
@@ -88,6 +89,27 @@ export async function createPostHandler({ supabase, req, args }) {
   // (тикерам/сводкам превью источника не нужно). Ссылка для превью — последняя
   // URL-сущность в caption; markdown-гиперссылки [text](url) тоже считаются.
   const linkPreviewValue = link_preview === true;
+
+  // Фотокарточка к посту: публичный https-URL — Telegram скачивает картинку сам
+  // (sendPhoto принимает URL). Медиа-капшен жёстче текста: 1024 знака (лимит TG).
+  let photoUrlValue = null;
+  if (photo_url !== undefined && photo_url !== null && photo_url !== '') {
+    if (typeof photo_url !== 'string' || !/^https:\/\/\S+$/i.test(photo_url) || photo_url.length > 2048) {
+      throw new MCPError(
+        ERROR_CODES.INVALID_PARAMS,
+        'Argument "photo_url" must be a public https URL (≤ 2048 chars) — Telegram fetches the image itself.',
+        {}
+      );
+    }
+    if (captionStr.length > 1024) {
+      throw new MCPError(
+        ERROR_CODES.INVALID_PARAMS,
+        'With photo_url the caption must be ≤ 1024 characters (Telegram media caption limit), got ' + captionStr.length + '.',
+        {}
+      );
+    }
+    photoUrlValue = photo_url;
+  }
 
   // --- Load bot, verify ownership ---
   const { data: bot, error: botErr } = await supabase
@@ -154,10 +176,10 @@ export async function createPostHandler({ supabase, req, args }) {
     const { items } = await service.addPostItem({
       botId: bot_id,
       targetChannelIds: channelIds,
-      fileIds: [],
+      fileIds: photoUrlValue ? [photoUrlValue] : [],
       caption: captionStr,
       status: 'queued',
-      mediaType: 'text',
+      mediaType: photoUrlValue ? 'photo' : 'text',
       agentNote: agentNoteValue,
       linkPreview: linkPreviewValue
     });
@@ -222,10 +244,10 @@ export async function createPostHandler({ supabase, req, args }) {
   const { items, batch_id } = await service.addPostItem({
     botId: bot_id,
     targetChannelIds: channelIds,
-    fileIds: [],
+    fileIds: photoUrlValue ? [photoUrlValue] : [],
     caption: captionStr,
     status,
-    mediaType: 'text',
+    mediaType: photoUrlValue ? 'photo' : 'text',
     agentNote: agentNoteValue,
     linkPreview: linkPreviewValue
   });
@@ -282,7 +304,7 @@ registerOperation('bullgram_autopost_post_create', {
   requiresIntegrationToken: true,
   rateLimitClass: 'write',
   title: 'Create autopost',
-  description: 'Create a text post in one or more autopost channels. Inline buttons, suggest-button, and seed reaction are inherited from channel settings (cannot be overridden per-post). ВАЖНО: это обычный текст БЕЗ кнопок-чекбоксов — если пользователю нужны пункты, которые он отмечает тапом (список дел, привычки, напоминание-чеклист), используй bullgram_autopost_checklist_create, а не этот инструмент: текст «отметьте кнопками ниже» без кнопок ломает ожидание. Pass target_channel_ids (array) for multi-target fan-out, or target_channel_id (string) for single-target back-compat. Set publish_now=true to publish synchronously (returns items[].posted_message_ids). Omit or set publish_now=false to enqueue — scheduler will place items per channel posts_per_day/posting_times. Optional scheduled_at (ISO 8601, UTC) pins a specific slot across all channels. Response is always 200 with items[].status showing posted|queued|scheduled|failed per channel. agent_note — заметка для себя, не показывается в Telegram: контекст поста, отсылки к вики. Читается через posts_list. link_preview=true включает webpage-preview (og-карточку с картинкой) у текстового поста — по умолчанию выключен (тикерам превью не нужно).',
+  description: 'Create a text post in one or more autopost channels. Inline buttons, suggest-button, and seed reaction are inherited from channel settings (cannot be overridden per-post). ВАЖНО: это обычный текст БЕЗ кнопок-чекбоксов — если пользователю нужны пункты, которые он отмечает тапом (список дел, привычки, напоминание-чеклист), используй bullgram_autopost_checklist_create, а не этот инструмент: текст «отметьте кнопками ниже» без кнопок ломает ожидание. Pass target_channel_ids (array) for multi-target fan-out, or target_channel_id (string) for single-target back-compat. Set publish_now=true to publish synchronously (returns items[].posted_message_ids). Omit or set publish_now=false to enqueue — scheduler will place items per channel posts_per_day/posting_times. Optional scheduled_at (ISO 8601, UTC) pins a specific slot across all channels. Response is always 200 with items[].status showing posted|queued|scheduled|failed per channel. agent_note — заметка для себя, не показывается в Telegram: контекст поста, отсылки к вики. Читается через posts_list. link_preview=true включает webpage-preview (og-карточку с картинкой) у текстового поста — по умолчанию выключен (тикерам превью не нужно). photo_url — публичный https-URL картинки: пост становится фото-постом, капшен ≤ 1024 знаков (лимит TG для медиа).',
   inputSchema: {
     type: 'object',
     additionalProperties: false,
@@ -327,6 +349,10 @@ registerOperation('bullgram_autopost_post_create', {
         type: 'boolean',
         default: false,
         description: 'true = enable Telegram webpage preview (og-card with image) for this text post. Default false: tickers/digests post without link preview. The preview is built from the last URL in caption.'
+      },
+      photo_url: {
+        type: 'string',
+        description: 'Public https URL of an image (≤ 2048 chars) to attach as the post photo — Telegram fetches it itself; the post becomes a photo post. Media caption limit applies: caption must be ≤ 1024 characters. URL may later be reused as page og:image.'
       }
     }
   },
