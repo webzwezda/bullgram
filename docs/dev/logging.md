@@ -40,8 +40,9 @@
   enumerable-пропсы ошибок (у SocksClientError это `.options` с паролем прокси)
   в лог не попадают намеренно.
 - `data` — sanitized-аргументы легаси `console.*` (через console-shim в
-  server.js, пока 606 старых вызовов не мигрированы; рост 596→606 и план
-  миграции — BACKLOG §34).
+  server.js, пока старые вызовы не мигрированы; актуальное число и список
+  файлов — `ops/scripts/ci/console-ratchet.baseline.json`, рост блокирует
+  gate-07 и план миграции — BACKLOG §34).
 
 ## Политика уровней
 
@@ -97,8 +98,9 @@ jq -r 'select(.time > (now - 86400 | todateiso8601) and .level=="error") | .msg'
    run), intervalMs)` из `utils/job-runner.js` — даёт runId/длительность/outcome.
    Предметные счётчики (сколько отправлено, сколько упало) логирует сама джоба.
 
-3. **Новый `console.*` в backend заблокирует CI** — gate-07 (ratchet, baseline
-   606 строк; история роста — BACKLOG §34). Правило миграции легаси:
+3. **Новый `console.*` в backend заблокирует CI** — gate-07 (ratchet; актуальный
+   baseline — `ops/scripts/ci/console-ratchet.baseline.json`; история роста —
+   BACKLOG §34). Правило миграции легаси:
    **трогаешь файл — мигрируй его логи**.
    Осознанно поднять потолок: `ops/scripts/ci/gate-07-console-ratchet.sh
    --update-baseline` + обоснование в коммите.

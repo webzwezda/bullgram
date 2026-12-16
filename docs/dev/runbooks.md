@@ -13,14 +13,23 @@
 
 ### 1. `401: Unauthorized` / `[bot-rights-monitor] Error checking rights for bot <uuid>`
 
-Мёртвый или отозванный токен BotFather-бота (пример из суточных: боты
-`fe6b923c…`, `ccd2bbee…`). Права бота не проверяются, функционал владельца
-(автопост, права в каналах) деградирует молча для арендатора.
+Мёртвый или отозванный токен контурного бота. Права бота не проверяются,
+функционал владельца (автопост, права в каналах) деградирует молча для
+арендатора.
 
-**Реакция**: найти бота по uuid (`select id, name, owner_id from autopost_bots
-where id like '<prefix>%'` через Supabase MCP) → проверить токен live-запросом
-(`curl api.telegram.org/bot<token>/getMe`) → токен мёртвый: сообщить владельцу,
-арендатору нужно перевыпустить токен в BotFather; до замены — бот не трогается.
+**Реакция (обновлено решением владельца 2026-12-17 — «мёртвое удалять», было
+«не трогается до замены»)**: найти бота по uuid (`select id, username,
+owner_id from autopost_bots where …`; для контурных ботов бот — строка
+`tg_accounts`, контур — `sales_bot_contours` по `bot_id`) → токен мёртвый:
+1) удалить контур `sales_bot_contours` (каскадом уйдут `channel_audiences`)
+   и хвосты по `bot_id`: `official_bot_update_queue`, `sales_bot_contour_rights`,
+   `sales_contour_actor_rights`, `official_bot_userbot_bindings`, `tariffs`;
+2) строку бота НЕ удалять (FK `channels.bot_id` CASCADE снесёт каналы
+   арендатора) — захоронить: `is_active=false`, `runtime_status='deleted'`;
+3) арендатору письмо с просьбой перевыпустить токен и пересобрать контур в
+   `/paywall` → «Бот продаж» (пример письма:
+   `docs/plans/2026-12-17-dead-cleanup.md`). Исполненный пример: бот
+   `fe6b923c…` (@Pay_Virtual_Goddesses_bot) зачищен 2026-12-17.
 
 ### 2. `409` на `getUpdates` / `Conflict: terminated by other getUpdates request`
 

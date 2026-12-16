@@ -12,16 +12,26 @@
 //   - restricted: статус + событие + снятие с витрины + чистка прокси;
 //   - frozen: статус + событие + снятие с витрины, прокси и аккаунт храним
 //     (идёт апелляция, пуржа для frozen нет);
+//   - deleted (Telegram сам удалил аккаунт: USER_DEACTIVATED / «deleted by
+//     the user»): терминальная смерть, чек-джоба орала бы каждые 12ч вечно —
+//     пурж как в отстойнике restricted (событие + витрина + прокси +
+//     restore/inbox + строка аккаунта). Живая покупка на лот откладывает
+//     пурж (фейл-сейв отстойника) — тогда обычный error-путь;
 //   - expired/dead_proxy/error: статус + причина, прокси и аккаунт не трогаем;
 //   - дубликат (такой же tg_account_id уже есть у владельца) — error, health
 //     не пишем;
-//   - НИЧЕГО не удаляем и не публикуем здесь (чистка прокси на restricted —
-//     единственное исключение, как в отстойнике магазина).
+//   - НИЧЕГО не удаляем и не публикуем здесь (исключения — карантинные
+//     эффекты отстойника: restricted и терминально удалённые аккаунты).
 import { TelegramClient } from 'teleproto';
 import { StringSession } from 'teleproto/sessions/index.js';
 import { decrypt } from '../utils/crypto.js';
+import { logger } from '../utils/logger.js';
 import { logTelegramErrorEvent } from '../utils/telegram-error-events.js';
-import { cleanupRestrictedUserbotProxy, unpublishRestrictedUserbotListings } from '../utils/restricted-userbot-ops.js';
+import {
+    cleanupRestrictedUserbotProxy,
+    purgeRestrictedUserbotAccount,
+    unpublishRestrictedUserbotListings
+} from '../utils/restricted-userbot-ops.js';
 import { buildHealthSummary, buildTelegramProfilePatch, tdataIdentityLabel } from '../utils/telegram-profile.js';
 import { ManagedProxyService } from './managed-proxy.service.js';
 
@@ -33,7 +43,10 @@ const DEFAULT_INSPECT_TIMEOUT_MS = 35_000;
 // проверкой). Скан продажи этими же статусом группирует «Проблемные».
 // limited (SpamBot «только контакты», 2026-11-15) — тоже карантин: с витрины
 // снять, сессию и прокси хранить (лимит снимается сам или через апелляцию).
-export const QUARANTINE_STATUSES = ['restricted', 'frozen', 'limited', 'expired', 'dead_proxy', 'error'];
+// deleted — вердикт пуржа терминально мёртвого аккаунта: строки в базе уже
+// нет, статус нужен только скану, чтобы умерший во время скана аккаунт
+// показался в «Проблемных», а не как здоровый.
+export const QUARANTINE_STATUSES = ['restricted', 'frozen', 'limited', 'expired', 'dead_proxy', 'error', 'deleted'];
 
 // Анти-флуд пауза между проверками (общая с джобой отлёжки, новых env нет).
 export function getIntakeRestingSleepMs() {
@@ -71,6 +84,22 @@ function classifyCheckFailure(rawError, connectOk) {
         return { status: 'expired', reason: message || 'Сессия недействительна.' };
     }
     return { status: 'error', reason: message || 'Проверка сессии не прошла.' };
+}
+
+// Терминальная смерть: Telegram сам сообщает, что аккаунта больше нет
+// (USER_DEACTIVATED / «deleted by the user» — сессия при этом может даже
+// отвечать getMe, поэтому смотрим на вердикт целиком, включая details).
+// В отличие от expired (мёртвая сессия живого аккаунта — владелец может
+// переимпортнуть tdata) здесь аккаунт не реанимировать ничем.
+function isAccountDeletedVerdict(result) {
+    const reason = String(result?.reason || '').toUpperCase();
+    const details = String(result?.details?.reason || result?.details?.botfather_reason || '').toUpperCase();
+    return reason.includes('USER_DEACTIVATED')
+        || reason.includes('ACCOUNT_DEACTIVATED')
+        || reason.includes('DELETED BY THE USER')
+        || details.includes('USER_DEACTIVATED')
+        || details.includes('ACCOUNT_DEACTIVATED')
+        || details.includes('DELETED BY THE USER');
 }
 
 // Живая проверка сессии аккаунта на месте: connect через его прокси → getMe →
@@ -240,12 +269,48 @@ export async function applyStockVerdict(supabase, userbotService, {
                 })
                 .eq('id', account.id)
                 .eq('owner_id', account.owner_id);
-            console.error('[IntakeStock] duplicate — аккаунт помечен ошибкой:', {
+            logger.warn({
                 account_id: account.id,
                 tg_account_id: result.me.id.toString()
-            });
+            }, '[IntakeStock] duplicate — аккаунт помечен ошибкой');
             return { verdictStatus: 'error', quarantined: true };
         }
+    }
+
+    // Терминально удалённый Telegram'ом аккаунт: пурж как в отстойнике
+    // restricted (решение владельца 2026-12-17: мёртвое удалять, не хранить).
+    // Событие пишем после успешного пуржа — при сбое джоба-чейкер вернётся
+    // на следующем тике (строка ещё в стоке) и повторит без дублей события.
+    if (isAccountDeletedVerdict(result)) {
+        const purge = await purgeRestrictedUserbotAccount(supabase, account.owner_id, account, {
+            reason: result.reason || 'account_deleted',
+            managedProxyService: managedProxyService || new ManagedProxyService()
+        });
+        if (purge?.deleted) {
+            await logTelegramErrorEvent(supabase, {
+                owner_id: account.owner_id,
+                userbot_id: account.id,
+                event_source: eventSource,
+                event_type: 'health_check',
+                restriction_kind: 'account_deleted',
+                severity: 'danger',
+                is_restriction: true,
+                happened_at: checkedAt,
+                error_message: result.reason || 'Аккаунт удалён/деактивирован в Telegram (проверка стока).'
+            });
+            logger.warn({
+                account_id: account.id,
+                owner_id: account.owner_id,
+                reason: result.reason
+            }, '[IntakeStock] deleted — аккаунт удалён Telegram, пурж выполнен');
+            return { verdictStatus: 'deleted', quarantined: true, purged: true };
+        }
+        // Пурж отложен отстойником (живая покупка на лот и т.п.): ведём себя
+        // как обычный error — статус и причина ниже, разберётся покупка.
+        logger.warn({
+            account_id: account.id,
+            skip_reason: purge?.reason || null
+        }, '[IntakeStock] deleted — пурж отложен, аккаунт остаётся в карантине');
     }
 
     const baseUpdate = {
@@ -275,10 +340,10 @@ export async function applyStockVerdict(supabase, userbotService, {
             .eq('id', account.id)
             .eq('owner_id', account.owner_id)
             .eq('runtime_status', account.runtime_status);
-        console.log('[IntakeStock] ok', {
+        logger.info({
             account_id: account.id,
             verdict_status: healthyStatus
-        });
+        }, '[IntakeStock] ok');
         return { verdictStatus: healthyStatus, quarantined: false };
     }
 
@@ -306,10 +371,10 @@ export async function applyStockVerdict(supabase, userbotService, {
             account.owner_id,
             account
         );
-        console.error('[IntakeStock] restricted — аккаунт отправлен в карантин:', {
+        logger.warn({
             account_id: account.id,
             reason: result.reason
-        });
+        }, '[IntakeStock] restricted — аккаунт отправлен в карантин');
         return { verdictStatus: 'restricted', quarantined: true };
     }
 
@@ -337,10 +402,10 @@ export async function applyStockVerdict(supabase, userbotService, {
             error_message: result.reason || 'Аккаунт лимитирован Telegram (проверка стока).'
         });
         await unpublishRestrictedUserbotListings(supabase, account.owner_id, account.id, result.reason || 'spambot_limited');
-        console.error('[IntakeStock] limited — аккаунт снят с витрины до снятия лимита:', {
+        logger.warn({
             account_id: account.id,
             reason: result.reason
-        });
+        }, '[IntakeStock] limited — аккаунт снят с витрины до снятия лимита');
         return { verdictStatus: 'limited', quarantined: true };
     }
 
@@ -364,10 +429,10 @@ export async function applyStockVerdict(supabase, userbotService, {
             error_message: result.reason || 'Аккаунт заморожен Telegram (проверка стока).'
         });
         await unpublishRestrictedUserbotListings(supabase, account.owner_id, account.id, result.reason || 'account_frozen');
-        console.error('[IntakeStock] frozen — аккаунт сохранён для апелляции:', {
+        logger.warn({
             account_id: account.id,
             reason: result.reason
-        });
+        }, '[IntakeStock] frozen — аккаунт сохранён для апелляции');
         return { verdictStatus: 'frozen', quarantined: true };
     }
 
@@ -378,10 +443,10 @@ export async function applyStockVerdict(supabase, userbotService, {
         .update({ ...baseUpdate, runtime_status: status, runtime_error: result.reason || null })
         .eq('id', account.id)
         .eq('owner_id', account.owner_id);
-    console.error('[IntakeStock] problem', {
+    logger.error({
         account_id: account.id,
         status,
         reason: result.reason
-    });
+    }, '[IntakeStock] problem');
     return { verdictStatus: status, quarantined: true };
 }

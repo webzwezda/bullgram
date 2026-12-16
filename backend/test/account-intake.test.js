@@ -42,6 +42,7 @@ import { runRestingProductionStock } from './account-intake/resting-production-s
 import { runRestingRestrictedFrozenExpiredDuplicate } from './account-intake/resting-restricted-frozen-expired-duplicate.js';
 import { runRestingFreshAndNonAdmin } from './account-intake/resting-fresh-and-non-admin.js';
 import { runRestingHealableVerdicts } from './account-intake/resting-healable-verdicts.js';
+import { runRestingDeletedPurge } from './account-intake/resting-deleted-purge.js';
 
 await runGroupPacksTeleakZip();
 await runGroupPacksMultipack();
@@ -63,6 +64,7 @@ await runRestingProductionStock();
 await runRestingRestrictedFrozenExpiredDuplicate();
 await runRestingFreshAndNonAdmin();
 await runRestingHealableVerdicts();
+await runRestingDeletedPurge();
 
 console.log(failureCount() === 0 ? '\nВсе проверки приёмки пачек прошли' : `\nПровалено проверок: ${failureCount()}`);
 process.exit(failureCount() === 0 ? 0 : 1);

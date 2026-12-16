@@ -1,6 +1,6 @@
 {
   "_comment": "Ratchet на console.* в backend prod-коде. Рост блокирует CI. Обновление — осознанная операция: ops/scripts/ci/gate-07-console-ratchet.sh --update-baseline (обосновать в коммите). Фаза 3 логирования: docs/plans/2026-11-05-logging-research.md. Снимок: 2026-11-06, после фазы 1 (миграция по правилу «трогаешь файл — мигрируешь логи»).",
-  "total": 606,
+  "total": 597,
   "files": {
     "backend/external/errors.js": 2,
     "backend/external/operation-routes.js": 1,
@@ -76,7 +76,6 @@
     "backend/routes/referral/ton-payloads.js": 3,
     "backend/routes/shop/catalog-admin.js": 3,
     "backend/routes/shop/catalog-my-download.js": 1,
-    "backend/routes/shop/catalog-public.js": 2,
     "backend/routes/shop/delivery.js": 3,
     "backend/routes/shop/helpers.js": 1,
     "backend/routes/shop/items-create.js": 1,
@@ -86,7 +85,6 @@
     "backend/routes/shop/purchase-api.js": 5,
     "backend/routes/shop/purchase-check.js": 1,
     "backend/routes/shop/purchase-checks.js": 4,
-    "backend/routes/shop/purchase-core.js": 1,
     "backend/routes/userbot-web.routes.js": 2,
     "backend/routes/userbot/appeal.js": 1,
     "backend/routes/userbot/crm.js": 5,
@@ -125,7 +123,6 @@
     "backend/services/contour-admin-rights/join-invites.js": 2,
     "backend/services/contour-admin-rights/persistence.js": 2,
     "backend/services/email.service.js": 4,
-    "backend/services/intake-stock.service.js": 6,
     "backend/services/mtproto-bridge.service.js": 3,
     "backend/services/official-bot.service.js": 6,
     "backend/services/official-bot/access-gifts.js": 1,

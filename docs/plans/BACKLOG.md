@@ -75,10 +75,22 @@ cc180d7-era) без обновления базлайна — авторы бр�
 правилу «трогаешь файл — мигрируешь», цель — вернуть total к 596 и ниже.
 Решение: агент. Триггер: ближайшая сессия, трогающая любой из файлов —
 `backend/jobs/listed-userbot-health.job.js` (11), `backend/routes/userbot/profile.js` (8),
-`backend/services/intake-stock.service.js` (6), `backend/routes/userbot/lifecycle.js` (6),
+`backend/routes/userbot/lifecycle.js` (6),
 `backend/routes/shop/purchase-api.js` (5), `backend/routes/userbot/appeal.js` (1),
 `backend/routes/userbot/profile-username.js` (2), `backend/routes/shop/catalog-my-download.js` (1),
 `backend/services/userbot/resolvers.mixin.js` (1).
+Выполнено 2026-12-17: `backend/services/intake-stock.service.js` — все 6 мигрированы
+(та же сессия добавила авто-пурж deleted-аккаунтов, `docs/plans/2026-12-17-dead-cleanup.md`),
+базлайн обновлён 606→600.
+
+## §36. Юзербот `43cd7bf3…`: 5xx на тяжёлых чтениях внешнего API (наблюдение 2026-12-17)
+
+`GET /api/external/v1/userbots/43cd7bf3…/messages` (limit=60, text_limit=10000,
+разные чаты) падает 500/502 ~1–3 раза/сутки: GramJS-сессия отваливается по
+таймауту 10с (`Session.js`), сам аккаунт здоров (health: online). Один
+потребитель (агент владельца). Варианты: увеличить таймаут на этом руте, резать
+окно чтения, или кэшировать частичные ответы. Владелец: платформа. Триггер:
+рост частоты или жалоба потребителя; пока фоновый шум в норме runbook §3.
 
 ## §35. Telegram Web: коллизия сессий при двух вкладках (найдено 2026-11-15)
 Два таба `/userbot/telegram-web/<id>` (разные аккаунты) делят один origin:
