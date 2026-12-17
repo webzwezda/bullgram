@@ -127,7 +127,7 @@ export const QrMixin = (Base) => class extends Base {
         // владелец видит через /qr-status. Генерация — в фоновой задаче ниже.
         this.qrSessions.set(userId, qrSession);
 
-        void this._runQrGeneration(client, proxyData, fingerprint, qrSession);
+        void this._runQrGeneration(client, proxyData, fingerprint, qrSession, userId);
 
         return {
             success: true,
@@ -142,7 +142,7 @@ export const QrMixin = (Base) => class extends Base {
      * Прогресс и вердикты пишет в qrSession; HTTP-запрос qr-start не блокирует
      * (иначе медленный прокси доводил запрос до 504 nginx, регрессия 2026-11-04).
      */
-    async _runQrGeneration(client, proxyData, fingerprint, qrSession) {
+    async _runQrGeneration(client, proxyData, fingerprint, qrSession, userId) {
         let fatalError = null;
         try {
             logger.info({ proxy_host: proxyData?.host ?? null, proxy_port: proxyData?.port ?? null }, '[QR-GENERATE] Подключаемся к Telegram');
