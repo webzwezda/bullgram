@@ -1,7 +1,7 @@
 // Стадия 2 разрезки монстра userbot.service.js (план §7.3b): методы перенесены из
 // класса ДОСЛОВНО (тела/JSDoc/комментарии без изменений); this.* зовётся через
 // цепочку прототипов mixin-композиции в services/userbot.service.js.
-import { TelegramClient } from 'teleproto';
+import { TelegramClient, Api } from 'teleproto';
 import { StringSession } from 'teleproto/sessions/index.js';
 import QRCode from 'qrcode';
 import { logger } from '../../utils/logger.js';
@@ -23,6 +23,74 @@ function isIgnorableQrAuthError(error) {
         raw.includes('TIMEOUT') ||
         raw.includes('timed out')
     );
+}
+
+// Восстановление после смерти input-цикла форка. Цикл умеет ждать только
+// обычный LoginToken: когда телефон подтверждает вход МЕЖДУ опросами,
+// очередной ExportLoginToken отвечает LoginTokenSuccess или
+// LoginTokenMigrateTo, цикл кидает «Unexpected» и умирает — хотя вход на
+// стороне Telegram уже принят (обе первые попытки владельца 2026-12-17).
+// Здесь повторяем пост-скан процедуру форка: Success → готово; MigrateTo →
+// смена DC → ImportLoginToken → Success | SESSION_PASSWORD_NEEDED →
+// signInWithPassword с нашим гейтом (форма пароля, ответ через /qr-password).
+// Возвращает пользователя или null (восстанавливать нечего). Может
+// парковаться на гейте — тогда резолвится только после ввода пароля.
+async function recoverQrSessionAfterCycleDeath(client, fingerprint, userId, qrSession) {
+    const apiCredentials = { apiId: Number(fingerprint.api_id), apiHash: fingerprint.api_hash };
+    const result = await withTimeout(
+        client.invoke(new Api.auth.ExportLoginToken({ ...apiCredentials, exceptIds: [] })),
+        30_000,
+        'ExportLoginToken во время восстановления QR-сессии не ответил'
+    );
+
+    if (result instanceof Api.auth.LoginToken) {
+        // Токен ещё не подтвержден — телефон не сканировал, восстанавливать нечего.
+        return null;
+    }
+    if (result instanceof Api.auth.LoginTokenSuccess
+        && result.authorization instanceof Api.auth.Authorization) {
+        return result.authorization.user;
+    }
+    if (result instanceof Api.auth.LoginTokenMigrateTo) {
+        await withTimeout(
+            client._switchDC(result.dcId),
+            30_000,
+            'Смена DC во время восстановления QR-сессии не прошла'
+        );
+        try {
+            const migrated = await withTimeout(
+                client.invoke(new Api.auth.ImportLoginToken({ token: result.token })),
+                30_000,
+                'ImportLoginToken во время восстановления QR-сессии не ответил'
+            );
+            if (migrated instanceof Api.auth.LoginTokenSuccess
+                && migrated.authorization instanceof Api.auth.Authorization) {
+                return migrated.authorization.user;
+            }
+            return null;
+        } catch (migrateError) {
+            if (String(migrateError?.errorMessage || migrateError?.message || '') !== 'SESSION_PASSWORD_NEEDED') {
+                throw migrateError;
+            }
+            // 2FA: паркуем гейт; пароль придет через POST /qr-password,
+            // неверный пароль onError не отменяет — цикл перезапросит.
+            return client.signInWithPassword(apiCredentials, {
+                password: async (hint) => {
+                    logger.info({ user_id: userId }, '[QR-GENERATE] скан принят — Telegram требует облачный пароль (2FA), ждем /qr-password');
+                    qrSession.authState = '2fa_required';
+                    return qrSession.passwordGate.request(hint);
+                },
+                onError: (err) => {
+                    logger.warn({ user_id: userId, err_message: String(err?.message || err || '') }, '[QR-GENERATE] onError при вводе 2FA-пароля');
+                    if (String(err?.errorMessage || err?.message || '').includes('PASSWORD_HASH_INVALID')) {
+                        qrSession.passwordGate.setError('Неверный пароль. Попробуй еще раз.');
+                    }
+                    return false;
+                }
+            });
+        }
+    }
+    return null;
 }
 
 export const QrMixin = (Base) => class extends Base {
@@ -229,24 +297,20 @@ export const QrMixin = (Base) => class extends Base {
                 // недопустим — скан по нему никогда не сработает (инцидент
                 // 2026-12-17: ReferenceError здесь оставлял сессию висеть навсегда).
                 //
-                // НО: цикл форка может умереть и на УСПЕХЕ — если телефон
-                // подтвердил вход между опросами, очередной ExportLoginToken
-                // отвечает LoginTokenSuccess/MigrateTo, а цикл умеет ждать только
-                // обычный LoginToken и кидает «Unexpected». Сессия клиента при
-                // этом уже авторизована — проверяем живьем, прежде чем хоронить.
-                const recovery = (async () => {
-                    const savedSession = client.session?.save?.() || '';
-                    if (!savedSession) return null;
-                    const me = await withTimeout(client.getMe(), 15_000, 'getMe во время восстановления QR-цикла не ответил');
-                    return me || null;
-                })().catch((recoveryError) => {
-                    logger.info({ user_id: userId, err_message: String(recoveryError?.message || recoveryError || '') }, '[QR-GENERATE] сессия не авторизована после сбоя цикла');
-                    return null;
-                });
+                // НО: цикл форка может умереть и на УСПЕХЕ — телефон подтвердил
+                // вход между опросами, ExportLoginToken вернул
+                // LoginTokenSuccess/MigrateTo, цикл кидает «Unexpected».
+                // Восстановление (recoverQrSessionAfterCycleDeath) завершает
+                // вход: миграцию DC и парковку на форме 2FA-пароля.
+                const recovery = recoverQrSessionAfterCycleDeath(client, fingerprint, userId, qrSession)
+                    .catch((recoveryError) => {
+                        logger.warn({ user_id: userId, err_message: String(recoveryError?.message || recoveryError || '') }, '[QR-GENERATE] восстановление QR-сессии не удалось');
+                        return null;
+                    });
 
                 return recovery.then((me) => {
                     if (me) {
-                        logger.info({ user_id: userId, tg_account_id: String(me.id || '') }, '[QR-GENERATE] авторизация успешна (сессия подтверждена после сбоя цикла) — аккаунт сохранит ближайший qr-status');
+                        logger.info({ user_id: userId, tg_account_id: String(me.id || '') }, '[QR-GENERATE] авторизация успешна (восстановление после сбоя цикла) — аккаунт сохранит ближайший qr-status');
                         qrSession.authState = 'authorized';
                         qrSession.authError = null;
                         return;
