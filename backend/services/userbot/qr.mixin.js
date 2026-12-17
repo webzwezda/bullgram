@@ -228,15 +228,49 @@ export const QrMixin = (Base) => class extends Base {
                 // токена и сетевые таймауты сама. Зомби-'pending' с протухшим QR
                 // недопустим — скан по нему никогда не сработает (инцидент
                 // 2026-12-17: ReferenceError здесь оставлял сессию висеть навсегда).
-                qrSession.authState = 'failed';
-                if (isIgnorableQrAuthError(error)) {
-                    logger.warn({ user_id: userId, err_message: raw }, '[QR-GENERATE] цикл QR-авторизации умер на сетевом сбое — сессия failed');
-                    qrSession.authError = 'Соединение с Telegram оборвалось во время QR-входа. Сгенерируй QR заново — обычно вторая попытка проходит.';
-                    return;
-                }
+                //
+                // НО: цикл форка может умереть и на УСПЕХЕ — если телефон
+                // подтвердил вход между опросами, очередной ExportLoginToken
+                // отвечает LoginTokenSuccess/MigrateTo, а цикл умеет ждать только
+                // обычный LoginToken и кидает «Unexpected». Сессия клиента при
+                // этом уже авторизована — проверяем живьем, прежде чем хоронить.
+                const recovery = (async () => {
+                    const savedSession = client.session?.save?.() || '';
+                    if (!savedSession) return null;
+                    const me = await withTimeout(client.getMe(), 15_000, 'getMe во время восстановления QR-цикла не ответил');
+                    return me || null;
+                })().catch((recoveryError) => {
+                    logger.info({ user_id: userId, err_message: String(recoveryError?.message || recoveryError || '') }, '[QR-GENERATE] сессия не авторизована после сбоя цикла');
+                    return null;
+                });
 
-                logger.error({ user_id: userId, err_message: raw }, '[QR-GENERATE] signInUserWithQrCode promise rejected');
-                qrSession.authError = raw || 'QR-вход не прошел. Сгенерируй QR заново.';
+                return recovery.then((me) => {
+                    if (me) {
+                        logger.info({ user_id: userId, tg_account_id: String(me.id || '') }, '[QR-GENERATE] авторизация успешна (сессия подтверждена после сбоя цикла) — аккаунт сохранит ближайший qr-status');
+                        qrSession.authState = 'authorized';
+                        qrSession.authError = null;
+                        return;
+                    }
+
+                    qrSession.authState = 'failed';
+                    if (isIgnorableQrAuthError(error)) {
+                        logger.warn({ user_id: userId, err_message: raw }, '[QR-GENERATE] цикл QR-авторизации умер на сетевом сбое — сессия failed');
+                        qrSession.authError = 'Соединение с Telegram оборвалось во время QR-входа. Сгенерируй QR заново — обычно вторая попытка проходит.';
+                        return;
+                    }
+
+                    logger.error({ user_id: userId, err_message: raw }, '[QR-GENERATE] signInUserWithQrCode promise rejected');
+                    qrSession.authError = raw || 'QR-вход не прошел. Сгенерируй QR заново.';
+                });
+            })
+            .catch((chainError) => {
+                // Обработка сбоя сама не должна убивать сессию (страховка от
+                // unhandled rejection в цепочке).
+                logger.error({ user_id: userId, err_message: String(chainError?.message || chainError || '') }, '[QR-GENERATE] обработка сбоя QR-цикла упала');
+                qrSession.authState = 'failed';
+                if (!qrSession.authError) {
+                    qrSession.authError = 'QR-вход не прошел. Сгенерируй QR заново.';
+                }
             });
 
         // Не даем promise жить без обработчика и засорять лог unhandled rejection.
