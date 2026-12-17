@@ -1,6 +1,6 @@
 {
   "_comment": "Ratchet на console.* в backend prod-коде. Рост блокирует CI. Обновление — осознанная операция: ops/scripts/ci/gate-07-console-ratchet.sh --update-baseline (обосновать в коммите). Фаза 3 логирования: docs/plans/2026-11-05-logging-research.md. Снимок: 2026-11-06, после фазы 1 (миграция по правилу «трогаешь файл — мигрируешь логи»).",
-  "total": 597,
+  "total": 585,
   "files": {
     "backend/external/errors.js": 2,
     "backend/external/operation-routes.js": 1,
@@ -159,14 +159,12 @@
     "backend/services/userbot/helpers.js": 1,
     "backend/services/userbot/messages-ops.mixin.js": 1,
     "backend/services/userbot/proxy.mixin.js": 2,
-    "backend/services/userbot/qr.mixin.js": 11,
     "backend/services/userbot/resolvers.mixin.js": 1,
     "backend/services/userbot/telegram-errors.js": 1,
     "backend/shared/audit-log.js": 3,
     "backend/shared/dispatch.js": 1,
     "backend/utils/logger.js": 5,
     "backend/utils/peer-cache.js": 2,
-    "backend/utils/qr-auth.js": 1,
     "backend/utils/restricted-userbot-ops.js": 6,
     "backend/utils/telegram-error-events.js": 1
   }

@@ -6,6 +6,7 @@
 // будет). Каждый перезапуск выдаёт свежий токен через qrCode-коллбек — на
 // экране обновляется QR. Лимит перезапусков страхует от бесконечного цикла;
 // параллельно брошенные QR-сессии подрезает TTL-свипер (sweepStaleQrSessions).
+import { logger } from './logger.js';
 
 export const QR_TOKEN_EXPIRED = 'AUTH_TOKEN_EXPIRED';
 
@@ -14,9 +15,19 @@ export function isQrTokenExpiredError(error) {
     return raw.includes(QR_TOKEN_EXPIRED);
 }
 
+// Транзиентные сетевые сбои: прокси-блоп на очередном exportLoginToken роняет
+// цикл целиком (GramJS Session timeout ~10с — фоновая норма этого VDS). Рестарт
+// цикла переподключает клиента и выдает свежий токен — владелец этого даже не
+// видит. Мертвый клиент ('while disconnected') сюда не входит: рестарт
+// переподключил бы брошенную сессию и спорил с новой за слот прокси.
+export function isTransientQrNetworkError(error) {
+    const raw = String(error?.errorMessage || error?.message || error || '');
+    return raw.includes('TIMEOUT') || raw.includes('timed out');
+}
+
 export async function runQrAuthWithRotation(startCycle, {
     maxRestarts = 60,
-    isRotatable = isQrTokenExpiredError
+    isRotatable = (error) => isQrTokenExpiredError(error) || isTransientQrNetworkError(error)
 } = {}) {
     let restarts = 0;
     for (;;) {
@@ -27,7 +38,11 @@ export async function runQrAuthWithRotation(startCycle, {
                 throw error;
             }
             restarts += 1;
-            console.warn(`[QR-AUTH] Токен QR истёк до скана, перезапуск ${restarts}/${maxRestarts}`);
+            logger.warn({
+                restart: restarts,
+                max_restarts: maxRestarts,
+                err_message: String(error?.errorMessage || error?.message || error || '')
+            }, '[QR-AUTH] Цикл QR-авторизации перезапущен');
         }
     }
 }

@@ -9,6 +9,22 @@ import { withTimeout } from '../../shared/utils.js';
 import { runQrAuthWithRotation, createQrPasswordGate } from '../../utils/qr-auth.js';
 import { QR_SESSION_TTL_MS, QR_TOKEN_RESTART_LIMIT, QR_GENERATE_TIMEOUT_MS, getQrConnectTimeoutMs, DEFAULT_QR_FINGERPRINT_PROFILE_ID } from './constants.js';
 
+// Ошибки, которые не должны пугать владельца: умирающий транспорт/прокси и
+// осиротевший клиент. Ротация (runQrAuthWithRotation) свою часть (истечение
+// токена, сетевые таймауты) переживает сама — сюда долетает только то, что
+// убило цикл насовсем. ВАЖНО: функция должна жить на уровне модуля — она
+// вызывается из catch вне generateQR, иначе ReferenceError глотал сам факт
+// сбоя и оставлял сессию зомби-pending с протухшим QR (инцидент 2026-12-17).
+function isIgnorableQrAuthError(error) {
+    const raw = String(error?.errorMessage || error?.message || error || '');
+    return (
+        raw.includes('AUTH_KEY_UNREGISTERED') ||
+        raw.includes('Cannot send requests while disconnected') ||
+        raw.includes('TIMEOUT') ||
+        raw.includes('timed out')
+    );
+}
+
 export const QrMixin = (Base) => class extends Base {
     /**
      * Генерация QR кода для авторизации
@@ -90,15 +106,6 @@ export const QrMixin = (Base) => class extends Base {
         this.prepareServiceClient(client);
         this._forceManagedIpv6Dc(client, proxyData);
 
-        const isIgnorableQrAuthError = (error) => {
-            const raw = String(error?.errorMessage || error?.message || '');
-            return (
-                raw.includes('AUTH_KEY_UNREGISTERED') ||
-                raw.includes('Cannot send requests while disconnected') ||
-                raw.includes('TIMEOUT')
-            );
-        };
-
         // 2FA: после принятого скана Telegram требует auth.checkPassword с
         // нового клиента. Без коллбека password GramJS сразу умирает с
         // «Account has 2FA enabled.» (регрессия 2026-11-04) — теперь авторизация
@@ -138,17 +145,17 @@ export const QrMixin = (Base) => class extends Base {
     async _runQrGeneration(client, proxyData, fingerprint, qrSession) {
         let fatalError = null;
         try {
-            console.log('[QR-GENERATE] Подключаемся к Telegram...');
+            logger.info({ proxy_host: proxyData?.host ?? null, proxy_port: proxyData?.port ?? null }, '[QR-GENERATE] Подключаемся к Telegram');
             await withTimeout(
                 this.connectWithProxyFallback(client, proxyData),
                 getQrConnectTimeoutMs(),
                 'Telegram не ответил на подключение за отведенное время.'
             );
             await this._verifyTelegramRpc(client);
-            console.log('[QR-GENERATE] ✅ Подключение успешно!');
+            logger.info('[QR-GENERATE] Подключение успешно');
         } catch (connectError) {
             const message = String(connectError?.message || connectError || '');
-            console.error('[QR-GENERATE] ❌ Ошибка подключения:', message);
+            logger.error({ err_message: message }, '[QR-GENERATE] Ошибка подключения');
             qrSession.authState = 'failed';
             qrSession.authError = message.includes('Telegram RPC check timed out')
                 ? 'Прокси открыл TCP до Telegram, но не тянет нормальный MTProto/QR поток. Такой прокси не подходит для QR и юзерботов.'
@@ -163,16 +170,16 @@ export const QrMixin = (Base) => class extends Base {
         let tokenSeq = 0;
         const qrCodeCallback = async (code) => {
             const seq = ++tokenSeq;
-            console.log('[QR-GENERATE] qrCode callback получен, генерируем изображение...');
+            logger.info({ seq }, '[QR-GENERATE] qrCode callback получен, генерируем изображение');
             try {
                 const qrUrl = `tg://login?token=${code.token.toString('base64url')}`;
                 const qrImageBase64 = await QRCode.toDataURL(qrUrl);
-                console.log('[QR-GENERATE] ✅ QR изображение готово, размер:', qrImageBase64.length);
+                logger.info({ seq, size: qrImageBase64.length }, '[QR-GENERATE] QR изображение готово');
                 if (seq === tokenSeq) {
                     qrSession.currentQrCode = qrImageBase64;
                 }
             } catch (err) {
-                console.error('[QR-GENERATE] Ошибка генерации QR изображения:', err);
+                logger.error({ err }, '[QR-GENERATE] Ошибка генерации QR изображения');
                 qrSession.authState = 'failed';
                 qrSession.authError = 'Не удалось отрисовать QR-код. Попробуй сгенерировать заново.';
                 try { await client.disconnect(); } catch (e) {}
@@ -188,7 +195,7 @@ export const QrMixin = (Base) => class extends Base {
         const authPromise = runQrAuthWithRotation(
             () => client.signInUserWithQrCode({ apiId: fingerprint.api_id, apiHash: fingerprint.api_hash }, {
                 onError: (error) => {
-                    console.error('[QR-GENERATE] onError callback:', error.message);
+                    logger.warn({ err_message: String(error?.message || error || '') }, '[QR-GENERATE] onError callback');
                     fatalError = error;
                     // Неверный 2FA-пароль: signInWithPassword уходит на
                     // следующий виток и снова запрашивает пароль — покажем
@@ -201,6 +208,7 @@ export const QrMixin = (Base) => class extends Base {
                 // Парковка: Telegram ждет auth.checkPassword, мы — пароль
                 // владельца из /qr-password.
                 password: async (hint) => {
+                    logger.info({ user_id: userId }, '[QR-GENERATE] скан принят — Telegram требует облачный пароль (2FA), ждем /qr-password');
                     qrSession.authState = '2fa_required';
                     return qrSession.passwordGate.request(hint);
                 }
@@ -210,19 +218,25 @@ export const QrMixin = (Base) => class extends Base {
 
         authPromise
             .then(() => {
+                logger.info({ user_id: userId }, '[QR-GENERATE] авторизация успешна — аккаунт сохранит ближайший qr-status');
                 qrSession.authState = 'authorized';
                 qrSession.authError = null;
             })
             .catch((error) => {
                 const raw = String(error?.errorMessage || error?.message || error || '');
-                qrSession.authError = raw;
+                // Сюда долетает только мертвый цикл: ротация переживает истечение
+                // токена и сетевые таймауты сама. Зомби-'pending' с протухшим QR
+                // недопустим — скан по нему никогда не сработает (инцидент
+                // 2026-12-17: ReferenceError здесь оставлял сессию висеть навсегда).
+                qrSession.authState = 'failed';
                 if (isIgnorableQrAuthError(error)) {
-                    console.warn('[QR-GENERATE] Игнорируем фоновую ошибку QR auth flow:', raw);
+                    logger.warn({ user_id: userId, err_message: raw }, '[QR-GENERATE] цикл QR-авторизации умер на сетевом сбое — сессия failed');
+                    qrSession.authError = 'Соединение с Telegram оборвалось во время QR-входа. Сгенерируй QR заново — обычно вторая попытка проходит.';
                     return;
                 }
 
-                console.error('[QR-GENERATE] signInUserWithQrCode promise rejected:', raw);
-                qrSession.authState = 'failed';
+                logger.error({ user_id: userId, err_message: raw }, '[QR-GENERATE] signInUserWithQrCode promise rejected');
+                qrSession.authError = raw || 'QR-вход не прошел. Сгенерируй QR заново.';
             });
 
         // Не даем promise жить без обработчика и засорять лог unhandled rejection.
@@ -233,7 +247,7 @@ export const QrMixin = (Base) => class extends Base {
         // давно ответил, статус смотрят поллингом.
         setTimeout(() => {
             if (!qrSession.currentQrCode && qrSession.authState === 'pending') {
-                console.error('[QR-GENERATE] ❌ Таймаут 90 секунд - QR не сгенерирован');
+                logger.error('[QR-GENERATE] Таймаут 90 секунд — QR не сгенерирован');
                 qrSession.authState = 'failed';
                 qrSession.authError = fatalError
                     ? `Telegram не отдал QR вовремя. Последняя ошибка: ${fatalError.message}`
@@ -263,7 +277,7 @@ export const QrMixin = (Base) => class extends Base {
                 try {
                     await sessionData.client.disconnect();
                 } catch (error) {
-                    console.warn('[QR-SWEEP] Не удалось отключить брошенный QR-клиент:', error?.message || error);
+                    logger.warn({ err_message: error?.message || String(error || '') }, '[QR-SWEEP] Не удалось отключить брошенный QR-клиент');
                 }
             }
         }
