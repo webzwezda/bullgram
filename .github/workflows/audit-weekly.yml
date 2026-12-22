@@ -4,7 +4,9 @@ name: Audit Weekly
 # Non-blocking по определению: scheduled-воркфлоу ничего не гейтит, красный
 # крестик = сигнал посмотреть. Разбор находок — по security-ритуалу
 # (docs/dev/security-ritual.md); блокирующий порог high/critical (prod-only)
-# живёт в gate-08.
+# живёт в gate-08. Исключения — те же, что в npm-audit-baseline.json
+# (осознанные, с обоснованием); без этого weekly вечно красный из-за
+# вечного zod/@ton/ton и сигнал теряет смысл.
 on:
   schedule:
     - cron: "0 6 * * 1" # понедельник 06:00 UTC
@@ -28,13 +30,4 @@ jobs:
           node-version: "22.22.0"
 
       - name: npm audit — все рантаймы, полный дерево (prod + dev)
-        run: |
-          set -uo pipefail
-          STATUS=0
-          for rt in . backend admin-v2 site-v2 userbot-v2 bots-v2 treasury-v2 profile-v2 docs-site blog-site; do
-            echo "── npm audit (full tree): $rt"
-            (cd "$rt" && npm audit --audit-level=low --package-lock-only) || STATUS=1
-          done
-          # Красный крестик = сигнал разбора (по docs/dev/security-ritual.md).
-          # Гейтом НЕ является: PR/пуш это не блокирует.
-          exit $STATUS
+        run: node ops/scripts/ci/npm-audit-weekly.mjs

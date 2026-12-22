@@ -96,7 +96,9 @@ gitleaks detect --source . --log-opts="--since=3 months" --verbose  # недав
 ## 7. Зависимости (между ритуалами автоматом)
 
 - gate-08 (push): high/critical prod — блокируют.
-- Weekly workflow «Audit Weekly»: полный аудит — красный крест = разбор.
+- Weekly workflow «Audit Weekly»: полный аудит (prod + dev) с учётом
+  задокументированного `npm-audit-baseline.json` (`npm-audit-weekly.mjs`) —
+  красный крест = есть неразобранные находки; без baseline вечно красный.
 - Nightly «OSV Nightly»: osv-scanner по lockfiles — report-only.
 - `npm audit-baseline.json` — ревизия исключений: не истёк ли смысл у каждого.
 
@@ -105,3 +107,4 @@ gitleaks detect --source . --log-opts="--since=3 months" --verbose  # недав
 | Дата | Пункты | Находки / действия |
 |---|---|---|
 | 2026-11-07 | — (ритуал создан, первый прогон — квартал 2027-Q1) | gate-08 введён; Dependabot alerts включены; baseline: zod через @ton/ton |
+| 2026-12-22 | §7 (разбор Audit Weekly 21.12) | свежие advisories: ws 8.21→8.23.4, tar 7.5.22→8.1.12 (override под sqlite3/node-gyp), vite 6.x→6.4.6, react-router-dom 7.x→7.18.8, cross-spawn→7.1.2; site-v2 react-router-dom 6→7.18.8; полное дерево всех 10 рантаймов чисто (backend: zod/@ton/ton по baseline). Weekly переведён на `npm-audit-weekly.mjs` (учитывает baseline). План: `docs/plans/2026-12-22-npm-audit-fixes.md` |
