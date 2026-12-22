@@ -56,8 +56,12 @@ baseline (zod/@ton/ton), т.е. вечный красный крестик бе�
       gate-08); `npm run build:v2` (6 SPA) ✅; docs-site build ✅; blog-site
       build ✅; sqlite3 на tar 8 работает (сьюты intake/tdata, пишущие через
       sqlite3, прошли).
-- [x] 8. Коммит/пуш → деплой push-to-main (conditional npm ci по изменённым
-      package.json/package-lock.json на srv) → верификация прода.
+- [x] 8. Коммит/пуш `c371e06` → деплой push-to-main (run 50967998113)
+      успешен (smoke HTTP 200); прод: pm2 online, `npm ls tar` = 8.1.12
+      (override под sqlite3/node-gyp), ws 8.23.4, app.err.jsonl пуст, все
+      маршруты (`/`, `/shop`, `/create`, `/pay/*`, `/access-request` + 5 аппов)
+      → 200. Audit Weekly запущен вручную после деплоя (run 50968655337) —
+      **passed**, полное дерево чисто (backend: 2 записи zod/@ton/ton по baseline).
 
 ## Review
 
